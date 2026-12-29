@@ -25,12 +25,15 @@ export function createSheetsClient() {
 
   if (email && rawKey) {
     const privateKey = rawKey
+      .trim()
       .replace(/,\s*$/, '')
-      .replace(/^["']|["']$/g, '')
+      .replace(/^["']+|["']+$/g, '')
+      .replace(/\\\\n/g, '\n')
       .replace(/\\n/g, '\n')
+      .replace(/\r\n/g, '\n')
       .trim()
     const auth = new google.auth.JWT({
-      email,
+      email: email.replace(/^["']+|["']+$/g, '').trim(),
       key: privateKey,
       scopes: READ_ONLY_SCOPE,
     })
