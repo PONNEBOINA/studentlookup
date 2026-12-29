@@ -3,6 +3,7 @@ import {
   Search,
   CalendarCheck,
   Users,
+  Trophy,
   FileSpreadsheet,
   Award,
   X,
@@ -13,6 +14,7 @@ const NAV_ITEMS = [
   { id: 'search', label: 'Student Search', icon: Search },
   { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
   { id: 'headcount', label: 'Headcount', icon: Users },
+  { id: 'leaderboards', label: 'Leaderboards', icon: Trophy },
   { id: 'examinations', label: 'Examination Results', icon: FileSpreadsheet },
   { id: 'events', label: 'Events & Activities', icon: Award },
 ]

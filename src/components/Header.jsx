@@ -4,8 +4,9 @@ import { formatSyncTime } from '../services/studentService'
 const SECTION_TITLES = {
   dashboard: 'MRU – Student Performance Portal',
   search: 'Student Search',
-  attendance: 'Attendance Overview',
+  attendance: 'Attendance Tracking',
   headcount: 'Campus Headcount',
+  leaderboards: 'Student Leaderboards',
   examinations: 'Examination Results',
   events: 'Events & Activities',
 }
@@ -13,6 +14,8 @@ const SECTION_TITLES = {
 export default function Header({
   activeSection,
   selectedStudent,
+  semester,
+  onSemesterChange,
   syncedAt,
   isRefreshing,
   canGoBack,
@@ -57,7 +60,10 @@ export default function Header({
           <h1 className="truncate text-sm font-semibold tracking-tight text-slate-900 sm:text-base">
             {title}
           </h1>
-          {selectedStudent && activeSection !== 'dashboard' && activeSection !== 'headcount' && (
+          {selectedStudent &&
+            activeSection !== 'dashboard' &&
+            activeSection !== 'headcount' &&
+            activeSection !== 'leaderboards' && (
             <p className="truncate text-[11px] text-slate-500">
               {selectedStudent.name} ·{' '}
               <span className="tabular-nums">{selectedStudent.rollNumber}</span>
@@ -67,6 +73,16 @@ export default function Header({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        <select
+          value={semester}
+          onChange={(e) => onSemesterChange?.(Number(e.target.value))}
+          aria-label="Select semester"
+          className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 transition-colors focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+        >
+          <option value={1}>Semester 1</option>
+          <option value={2}>Semester 2</option>
+        </select>
+
         {syncedAt && (
           <span className="hidden rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 tabular-nums md:inline-flex">
             Synced {formatSyncTime(syncedAt)}

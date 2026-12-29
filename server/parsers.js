@@ -314,6 +314,29 @@ export function parseMarksSheet(rows = []) {
   }
 }
 
+function parseDateLabel(label = '') {
+  const match = String(label ?? '').trim().match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/)
+  if (!match) return null
+  const day = Number(match[1])
+  const month = Number(match[2])
+  const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  return { year, month, day }
+}
+
+/**
+ * Returns true if the given DD-MM-YYYY / DD/MM/YYYY date is strictly AFTER today.
+ * Uses local calendar date so new days automatically unlock at midnight.
+ */
+export function isFutureDate(label = '') {
+  const parsed = parseDateLabel(label)
+  if (!parsed) return false
+  const now = new Date()
+  const todayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate()
+  const dateKey = parsed.year * 10000 + parsed.month * 100 + parsed.day
+  return dateKey > todayKey
+}
+
 /**
  * 4. Parse real daily headcount (Today, Yesterday, stock-style trend) from the
  * "Morning Attendance " subsheet using TRUE/FALSE values across valid date columns.
@@ -334,7 +357,7 @@ export function parseDailyHeadcount(rows = [], validRollSet = null) {
   const dateCols = []
   for (let c = 0; c < header.length; c += 1) {
     const label = String(header[c] ?? '').trim()
-    if (dateRegex.test(label)) {
+    if (dateRegex.test(label) && !isFutureDate(label)) {
       dateCols.push({ index: c, label })
     }
   }
@@ -390,4 +413,549 @@ export function parseDailyHeadcount(rows = [], validRollSet = null) {
         isFirstDay: idx === 0,
       }
     })
+}
+
+/**
+ * 5. Parse per-student day-by-day, weekly, and monthly attendance from the
+ * "Morning Attendance" sheet so the HOD can track whether each student is
+ * improving or declining over time.
+ */
+export function parseStudentDailyAttendance(rows = [], validRollSet = null) {
+  const byRoll = new Map()
+  if (!rows.length) return byRoll
+
+  const header = rows[0] || []
+  const rollIdx = findColumnIndex(header, [
+    'roll number',
+    'roll no',
+    'rollnumber',
+    'roll',
+    'student id',
+  ])
+  if (rollIdx === -1) return byRoll
+
+  const dateRegex = /^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+  const dateCols = []
+  for (let c = 0; c < header.length; c += 1) {
+    const label = String(header[c] ?? '').trim()
+    const match = label.match(dateRegex)
+    if (match && !isFutureDate(label)) {
+      const day = Number(match[1])
+      const monthNum = Number(match[2])
+      const monthLabel = MONTH_NAMES[monthNum - 1] || `M${monthNum}`
+      const year = match[3].length === 2 ? `20${match[3]}` : match[3]
+      dateCols.push({ index: c, label, day, monthNum, monthKey: `${monthLabel} ${year}` })
+    }
+  }
+
+  if (dateCols.length === 0) return byRoll
+
+  for (let r = 1; r < rows.length; r += 1) {
+    const row = rows[r] || []
+    const roll = normalizeRollNumber(row[rollIdx])
+    if (!roll) continue
+    if (validRollSet && validRollSet.size > 0 && !validRollSet.has(roll)) continue
+    if (byRoll.has(roll)) continue
+
+    const days = []
+    for (let i = 0; i < dateCols.length; i += 1) {
+      const raw = String(row[dateCols[i].index] ?? '').trim().toUpperCase()
+      let status = null
+      if (raw === 'TRUE' || raw === 'P' || raw === 'PRESENT' || raw === '1') {
+        status = 'Present'
+      } else if (raw === 'FALSE' || raw === 'A' || raw === 'ABSENT' || raw === '0') {
+        status = 'Absent'
+      }
+      if (status) {
+        days.push({
+          date: dateCols[i].label,
+          monthKey: dateCols[i].monthKey,
+          status,
+        })
+      }
+    }
+
+    if (days.length === 0) continue
+
+    // Monthly averages
+    const monthMap = new Map()
+    days.forEach((d) => {
+      if (!monthMap.has(d.monthKey)) {
+        monthMap.set(d.monthKey, { label: d.monthKey, present: 0, total: 0 })
+      }
+      const m = monthMap.get(d.monthKey)
+      m.total += 1
+      if (d.status === 'Present') m.present += 1
+    })
+    const monthly = Array.from(monthMap.values()).map((m) => ({
+      label: m.label,
+      present: m.present,
+      total: m.total,
+      percentage: Number(((m.present / m.total) * 100).toFixed(1)),
+    }))
+
+    // Weekly averages (chunks of 5 working days)
+    const weekly = []
+    for (let i = 0; i < days.length; i += 5) {
+      const chunk = days.slice(i, i + 5)
+      const present = chunk.filter((d) => d.status === 'Present').length
+      const weekNum = Math.floor(i / 5) + 1
+      weekly.push({
+        label: `W${weekNum}`,
+        range: chunk.length > 1 ? `${chunk[0].date} – ${chunk[chunk.length - 1].date}` : chunk[0].date,
+        present,
+        total: chunk.length,
+        percentage: Number(((present / chunk.length) * 100).toFixed(1)),
+      })
+    }
+
+    // Trend status: compare recent 5 days vs previous 5 days (or 2nd half vs 1st half)
+    const windowSize = Math.min(5, Math.floor(days.length / 2))
+    let trend = 'Steady'
+    let trendDelta = 0
+    if (windowSize >= 2) {
+      const recent = days.slice(-windowSize)
+      const earlier = days.slice(-(windowSize * 2), -windowSize)
+      const recentPct = (recent.filter((d) => d.status === 'Present').length / recent.length) * 100
+      const earlierPct = (earlier.filter((d) => d.status === 'Present').length / earlier.length) * 100
+      trendDelta = Number((recentPct - earlierPct).toFixed(1))
+      if (trendDelta >= 5) trend = 'Improving'
+      else if (trendDelta <= -5) trend = 'Declining'
+    }
+
+    byRoll.set(roll, {
+      days,
+      monthly,
+      weekly,
+      trend,
+      trendDelta,
+    })
+  }
+
+  return byRoll
+}
+
+/**
+ * 6. Parse Semester 2 daily attendance sheet.
+ * Strictly ignores blank cells, holidays, non-working days, and missing entries:
+ * they are NOT counted in the denominator and NOT treated as absences.
+ * Computes overall, monthly, weekly, and day-by-day stats per student.
+ */
+export function parseSemester2Attendance(rows = [], validRollSet = null) {
+  const attendanceByRoll = new Map()
+  if (!rows.length) return attendanceByRoll
+
+  const headerIdx = detectHeaderRow(rows, [
+    'roll number',
+    'roll no',
+    'rollnumber',
+    'roll',
+    'student id',
+    'ht no',
+    'hall ticket',
+  ])
+  const header = rows[headerIdx] || []
+  const rollIdx = findColumnIndex(header, [
+    'roll number',
+    'roll no',
+    'rollnumber',
+    'roll',
+    'student id',
+    'ht no',
+    'hall ticket',
+  ])
+  if (rollIdx === -1) return attendanceByRoll
+
+  const dateRegex = /^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+  const dateCols = []
+  for (let c = 0; c < header.length; c += 1) {
+    if (c === rollIdx) continue
+    const label = String(header[c] ?? '').trim()
+    const match = label.match(dateRegex)
+    if (match && !isFutureDate(label)) {
+      const monthNum = Number(match[2])
+      const monthLabel = MONTH_NAMES[monthNum - 1] || `M${monthNum}`
+      const year = match[3].length === 2 ? `20${match[3]}` : match[3]
+      dateCols.push({ index: c, label, monthKey: `${monthLabel} ${year}` })
+    }
+  }
+
+  if (dateCols.length === 0) return attendanceByRoll
+
+  const PRESENT_TOKENS = new Set(['TRUE', 'P', 'PRESENT', '1', 'YES'])
+  const ABSENT_TOKENS = new Set(['FALSE', 'A', 'ABSENT', '0', 'NO'])
+
+  for (let r = headerIdx + 1; r < rows.length; r += 1) {
+    const row = rows[r] || []
+    const roll = normalizeRollNumber(row[rollIdx])
+    if (!roll) continue
+    if (validRollSet && validRollSet.size > 0 && !validRollSet.has(roll)) continue
+    if (attendanceByRoll.has(roll)) continue
+
+    const days = []
+    for (let i = 0; i < dateCols.length; i += 1) {
+      const raw = String(row[dateCols[i].index] ?? '').trim().toUpperCase()
+      // Skip blank, holiday, non-working, or unknown tokens completely
+      if (PRESENT_TOKENS.has(raw)) {
+        days.push({ date: dateCols[i].label, monthKey: dateCols[i].monthKey, status: 'Present' })
+      } else if (ABSENT_TOKENS.has(raw)) {
+        days.push({ date: dateCols[i].label, monthKey: dateCols[i].monthKey, status: 'Absent' })
+      }
+    }
+
+    if (days.length === 0) {
+      attendanceByRoll.set(roll, {
+        rollNumber: roll,
+        sectionTab: 'Semester 2 Attendance',
+        percentage: null,
+        attended: 0,
+        conducted: 0,
+        absent: 0,
+        dailyTracking: null,
+      })
+      continue
+    }
+
+    const totalWorkingDays = days.length
+    const totalPresent = days.filter((d) => d.status === 'Present').length
+    const totalAbsent = totalWorkingDays - totalPresent
+    const percentage = Number(((totalPresent / totalWorkingDays) * 100).toFixed(1))
+
+    // Monthly breakdown from actual working days
+    const monthMap = new Map()
+    days.forEach((d) => {
+      if (!monthMap.has(d.monthKey)) {
+        monthMap.set(d.monthKey, { label: d.monthKey, present: 0, absent: 0, total: 0 })
+      }
+      const m = monthMap.get(d.monthKey)
+      m.total += 1
+      if (d.status === 'Present') m.present += 1
+      else m.absent += 1
+    })
+    const monthly = Array.from(monthMap.values()).map((m) => ({
+      ...m,
+      percentage: Number(((m.present / m.total) * 100).toFixed(1)),
+    }))
+
+    // Weekly breakdown (chunks of 5 actual working days)
+    const weekly = []
+    for (let i = 0; i < days.length; i += 5) {
+      const chunk = days.slice(i, i + 5)
+      const present = chunk.filter((d) => d.status === 'Present').length
+      const absent = chunk.length - present
+      const weekNum = Math.floor(i / 5) + 1
+      weekly.push({
+        label: `W${weekNum}`,
+        range: chunk.length > 1 ? `${chunk[0].date} – ${chunk[chunk.length - 1].date}` : chunk[0].date,
+        present,
+        absent,
+        total: chunk.length,
+        percentage: Number(((present / chunk.length) * 100).toFixed(1)),
+      })
+    }
+
+    // Trend status: recent window vs earlier window
+    const windowSize = Math.min(5, Math.floor(days.length / 2))
+    let trend = 'Steady'
+    let trendDelta = 0
+    if (windowSize >= 2) {
+      const recent = days.slice(-windowSize)
+      const earlier = days.slice(-(windowSize * 2), -windowSize)
+      const recentPct = (recent.filter((d) => d.status === 'Present').length / recent.length) * 100
+      const earlierPct = (earlier.filter((d) => d.status === 'Present').length / earlier.length) * 100
+      trendDelta = Number((recentPct - earlierPct).toFixed(1))
+      if (trendDelta >= 5) trend = 'Improving'
+      else if (trendDelta <= -5) trend = 'Declining'
+    }
+
+    attendanceByRoll.set(roll, {
+      rollNumber: roll,
+      sectionTab: 'Semester 2 Attendance',
+      percentage,
+      attended: totalPresent,
+      conducted: totalWorkingDays,
+      absent: totalAbsent,
+      dailyTracking: {
+        days,
+        monthly,
+        weekly,
+        trend,
+        trendDelta,
+      },
+    })
+  }
+
+  return attendanceByRoll
+}
+
+/**
+ * 7. Parse Semester 2 Morning + Afternoon sheets separately, calculate independent
+ * Morning, Afternoon, and Combined stats, detect partial-day absences, and generate
+ * real Smart Attendance Notifications for the HOD.
+ */
+export function parseSemester2MorningAfternoon(
+  morningRows = [],
+  afternoonRows = [],
+  studentMap = new Map()
+) {
+  const extractSessionMap = (rows) => {
+    const map = new Map()
+    if (!rows.length) return { map, dateCols: [] }
+
+    const rollAliases = ['roll number', 'roll no', 'rollnumber', 'roll', 'student id', 'ht no', 'hall ticket']
+    const headerIdx = detectHeaderRow(rows, rollAliases)
+    const header = rows[headerIdx] || []
+    const rollIdx = findColumnIndex(header, rollAliases)
+    if (rollIdx === -1) return { map, dateCols: [] }
+
+    const dateRegex = /^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/
+    const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    const dateCols = []
+    for (let c = 0; c < header.length; c += 1) {
+      if (c === rollIdx) continue
+      const label = String(header[c] ?? '').trim()
+      const match = label.match(dateRegex)
+      if (match && !isFutureDate(label)) {
+        const monthNum = Number(match[2])
+        const monthLabel = MONTH_NAMES[monthNum - 1] || `M${monthNum}`
+        const year = match[3].length === 2 ? `20${match[3]}` : match[3]
+        dateCols.push({ index: c, label, monthKey: `${monthLabel} ${year}` })
+      }
+    }
+
+    const PRESENT_TOKENS = new Set(['TRUE', 'P', 'PRESENT', '1', 'YES'])
+    const ABSENT_TOKENS = new Set(['FALSE', 'A', 'ABSENT', '0', 'NO'])
+
+    for (let r = headerIdx + 1; r < rows.length; r += 1) {
+      const row = rows[r] || []
+      const roll = normalizeRollNumber(row[rollIdx])
+      if (!roll) continue
+      if (studentMap.size > 0 && !studentMap.has(roll)) continue
+      if (map.has(roll)) continue
+
+      const byDate = new Map()
+      for (let i = 0; i < dateCols.length; i += 1) {
+        const raw = String(row[dateCols[i].index] ?? '').trim().toUpperCase()
+        if (PRESENT_TOKENS.has(raw)) {
+          byDate.set(dateCols[i].label, { status: 'Present', monthKey: dateCols[i].monthKey })
+        } else if (ABSENT_TOKENS.has(raw)) {
+          byDate.set(dateCols[i].label, { status: 'Absent', monthKey: dateCols[i].monthKey })
+        }
+      }
+      map.set(roll, byDate)
+    }
+
+    return { map, dateCols }
+  }
+
+  const morning = extractSessionMap(morningRows)
+  const afternoon = extractSessionMap(afternoonRows)
+
+  // Ordered unique dates
+  const dateOrder = []
+  const seenDates = new Set()
+  const monthByDate = new Map()
+  for (const col of [...morning.dateCols, ...afternoon.dateCols]) {
+    if (!seenDates.has(col.label)) {
+      seenDates.add(col.label)
+      dateOrder.push(col.label)
+      monthByDate.set(col.label, col.monthKey)
+    }
+  }
+
+  const allRolls = new Set([...morning.map.keys(), ...afternoon.map.keys()])
+  const attendanceByRoll = new Map()
+  const notifications = []
+
+  const calcStats = (present, absent) => {
+    const total = present + absent
+    return {
+      present,
+      absent,
+      total,
+      percentage: total > 0 ? Number(((present / total) * 100).toFixed(1)) : null,
+    }
+  }
+
+  for (const roll of allRolls) {
+    const mDates = morning.map.get(roll) || new Map()
+    const aDates = afternoon.map.get(roll) || new Map()
+    const student = studentMap.get(roll) || { name: roll, section: '' }
+
+    let mPresent = 0
+    let mAbsent = 0
+    let aPresent = 0
+    let aAbsent = 0
+    const days = []
+    const partialDays = []
+
+    for (const date of dateOrder) {
+      const mStatus = mDates.get(date)?.status || null
+      const aStatus = aDates.get(date)?.status || null
+      if (!mStatus && !aStatus) continue
+
+      if (mStatus === 'Present') mPresent += 1
+      else if (mStatus === 'Absent') mAbsent += 1
+
+      if (aStatus === 'Present') aPresent += 1
+      else if (aStatus === 'Absent') aAbsent += 1
+
+      const isPartial =
+        (mStatus === 'Present' && aStatus === 'Absent') ||
+        (mStatus === 'Absent' && aStatus === 'Present')
+
+      if (isPartial) {
+        const missedSession = mStatus === 'Present' ? 'Afternoon' : 'Morning'
+        partialDays.push({
+          date,
+          morningStatus: mStatus,
+          afternoonStatus: aStatus,
+          missedSession,
+        })
+        notifications.push({
+          id: `${roll}-${date}`,
+          rollNumber: roll,
+          name: student.name || roll,
+          section: student.section || 'Unknown Section',
+          date,
+          missedSession,
+          message:
+            mStatus === 'Present'
+              ? `Student ${student.name || roll} from ${student.section || 'their section'} was present in the Morning but absent in the Afternoon on ${date}.`
+              : `Student ${student.name || roll} from ${student.section || 'their section'} was absent in the Morning but present in the Afternoon on ${date}.`,
+        })
+      }
+
+      const dayStatus =
+        isPartial
+          ? 'Partial'
+          : mStatus === 'Absent' || aStatus === 'Absent'
+            ? 'Absent'
+            : 'Present'
+
+      days.push({
+        date,
+        monthKey: monthByDate.get(date) || '',
+        status: dayStatus,
+        morningStatus: mStatus,
+        afternoonStatus: aStatus,
+      })
+    }
+
+    const morningStats = calcStats(mPresent, mAbsent)
+    const afternoonStats = calcStats(aPresent, aAbsent)
+    const combinedStats = calcStats(mPresent + aPresent, mAbsent + aAbsent)
+
+    // Monthly & Weekly combined + separate stats
+    const monthMap = new Map()
+    days.forEach((d) => {
+      if (!monthMap.has(d.monthKey)) {
+        monthMap.set(d.monthKey, {
+          label: d.monthKey,
+          present: 0,
+          total: 0,
+          mPresent: 0,
+          mTotal: 0,
+          aPresent: 0,
+          aTotal: 0,
+        })
+      }
+      const m = monthMap.get(d.monthKey)
+      if (d.morningStatus) {
+        m.mTotal += 1
+        m.total += 1
+        if (d.morningStatus === 'Present') {
+          m.mPresent += 1
+          m.present += 1
+        }
+      }
+      if (d.afternoonStatus) {
+        m.aTotal += 1
+        m.total += 1
+        if (d.afternoonStatus === 'Present') {
+          m.aPresent += 1
+          m.present += 1
+        }
+      }
+    })
+    const monthly = Array.from(monthMap.values()).map((m) => ({
+      label: m.label,
+      present: m.present,
+      total: m.total,
+      percentage: m.total > 0 ? Number(((m.present / m.total) * 100).toFixed(1)) : 0,
+      morningPercentage: m.mTotal > 0 ? Number(((m.mPresent / m.mTotal) * 100).toFixed(1)) : null,
+      afternoonPercentage: m.aTotal > 0 ? Number(((m.aPresent / m.aTotal) * 100).toFixed(1)) : null,
+    }))
+
+    const weekly = []
+    for (let i = 0; i < days.length; i += 5) {
+      const chunk = days.slice(i, i + 5)
+      let p = 0
+      let t = 0
+      chunk.forEach((d) => {
+        if (d.morningStatus) {
+          t += 1
+          if (d.morningStatus === 'Present') p += 1
+        }
+        if (d.afternoonStatus) {
+          t += 1
+          if (d.afternoonStatus === 'Present') p += 1
+        }
+      })
+      weekly.push({
+        label: `W${Math.floor(i / 5) + 1}`,
+        range: chunk.length > 1 ? `${chunk[0].date} – ${chunk[chunk.length - 1].date}` : chunk[0].date,
+        present: p,
+        total: t,
+        percentage: t > 0 ? Number(((p / t) * 100).toFixed(1)) : 0,
+      })
+    }
+
+    const windowSize = Math.min(5, Math.floor(days.length / 2))
+    let trend = 'Steady'
+    let trendDelta = 0
+    if (windowSize >= 2) {
+      const scoreChunk = (arr) => {
+        let p = 0
+        let t = 0
+        arr.forEach((d) => {
+          if (d.morningStatus) {
+            t += 1
+            if (d.morningStatus === 'Present') p += 1
+          }
+          if (d.afternoonStatus) {
+            t += 1
+            if (d.afternoonStatus === 'Present') p += 1
+          }
+        })
+        return t > 0 ? (p / t) * 100 : 0
+      }
+      trendDelta = Number((scoreChunk(days.slice(-windowSize)) - scoreChunk(days.slice(-(windowSize * 2), -windowSize))).toFixed(1))
+      if (trendDelta >= 5) trend = 'Improving'
+      else if (trendDelta <= -5) trend = 'Declining'
+    }
+
+    attendanceByRoll.set(roll, {
+      rollNumber: roll,
+      sectionTab: 'Morning & Afternoon',
+      percentage: combinedStats.percentage,
+      attended: combinedStats.present,
+      conducted: combinedStats.total,
+      absent: combinedStats.absent,
+      sessionBreakdown: {
+        morning: morningStats,
+        afternoon: afternoonStats,
+        combined: combinedStats,
+        partialDaysCount: partialDays.length,
+        partialDays,
+      },
+      dailyTracking: days.length > 0 ? { days, monthly, weekly, trend, trendDelta } : null,
+    })
+  }
+
+  return { attendanceByRoll, notifications }
 }

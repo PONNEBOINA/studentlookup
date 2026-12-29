@@ -12,6 +12,9 @@ import {
   parseAttendanceTab,
   parseDailyHeadcount,
   parseMarksSheet,
+  parseSemester2Attendance,
+  parseSemester2MorningAfternoon,
+  parseStudentDailyAttendance,
   parseStudentsSheet,
 } from './parsers.js'
 
@@ -38,20 +41,33 @@ app.use('/api', (req, res, next) => {
   return next()
 })
 
-let cache = {
-  data: null,
-  fetchedAt: 0,
+const cacheBySemester = {
+  1: { data: null, fetchedAt: 0 },
+  2: { data: null, fetchedAt: 0 },
 }
 
-async function fetchAllSheetsSnapshot() {
+function normalizeSemester(value) {
+  return String(value ?? '1').trim() === '2' ? 2 : 1
+}
+
+async function fetchAllSheetsSnapshot(semester = 1) {
+  const sem = normalizeSemester(semester)
   const studentsSheetId = extractSheetId(process.env.STUDENTS_SHEET_ID)
-  const attendanceSheetId = extractSheetId(process.env.ATTENDANCE_SHEET_ID)
+  const attendanceSheetId =
+    sem === 2
+      ? extractSheetId(process.env.SEM2_ATTENDANCE_SHEET_URL)
+      : extractSheetId(process.env.ATTENDANCE_SHEET_ID)
   // MARKS_SHEET_ID is optional; defaults to STUDENTS_SHEET_ID when Marks are a subsheet
   const marksSheetId = extractSheetId(process.env.MARKS_SHEET_ID) || studentsSheetId
 
-  if (!studentsSheetId || !attendanceSheetId) {
+  if (!studentsSheetId) {
+    throw new Error('Missing STUDENTS_SHEET_ID in your .env file.')
+  }
+  if (!attendanceSheetId) {
     throw new Error(
-      'Missing Sheet links/IDs. Set STUDENTS_SHEET_ID and ATTENDANCE_SHEET_ID in your .env file.'
+      sem === 2
+        ? 'Semester 2 attendance sheet is not configured yet. Add SEM2_ATTENDANCE_SHEET_URL to your .env file.'
+        : 'Missing ATTENDANCE_SHEET_ID in your .env file.'
     )
   }
 
@@ -72,24 +88,81 @@ async function fetchAllSheetsSnapshot() {
     warnings.push(`Skipped ${duplicateCount} duplicate Roll Number row(s) in Student Details sheet.`)
   }
 
-  // 2. Fetch ALL Attendance Subsheets (section-wise)
-  const configuredAttendanceTabs = process.env.ATTENDANCE_SHEET_TABS?.trim()
-    ? process.env.ATTENDANCE_SHEET_TABS.split(',').map((t) => t.trim()).filter(Boolean)
-    : await getSheetTabNames(sheets, attendanceSheetId)
-
-  const attendanceByRoll = new Map()
+  // 2. Fetch Attendance exclusively for the selected semester (never mix Sem 1 & Sem 2)
+  let attendanceByRoll = new Map()
   const attendanceTabsLoaded = []
+  let dailyHeadcount = []
+  let studentDailyMap = new Map()
+  let partialDayNotifications = []
 
-  for (const tabName of configuredAttendanceTabs) {
-    const rows = await getTabValues(sheets, attendanceSheetId, tabName)
-    const parsed = parseAttendanceTab(tabName, rows)
-    if (parsed.length > 0) {
-      attendanceTabsLoaded.push(tabName)
-      parsed.forEach((rec) => {
-        if (!attendanceByRoll.has(rec.rollNumber)) {
-          attendanceByRoll.set(rec.rollNumber, rec)
+  if (sem === 1) {
+    const configuredAttendanceTabs = process.env.ATTENDANCE_SHEET_TABS?.trim()
+      ? process.env.ATTENDANCE_SHEET_TABS.split(',').map((t) => t.trim()).filter(Boolean)
+      : await getSheetTabNames(sheets, attendanceSheetId)
+
+    for (const tabName of configuredAttendanceTabs) {
+      const rows = await getTabValues(sheets, attendanceSheetId, tabName)
+      const parsed = parseAttendanceTab(tabName, rows)
+      if (parsed.length > 0) {
+        attendanceTabsLoaded.push(tabName)
+        parsed.forEach((rec) => {
+          if (!attendanceByRoll.has(rec.rollNumber)) {
+            attendanceByRoll.set(rec.rollNumber, rec)
+          }
+        })
+      }
+    }
+  } else {
+    // Semester 2: read one or more comma-separated daily attendance subsheets exclusively
+    const availableTabs = await getSheetTabNames(sheets, attendanceSheetId)
+    const configuredTabs = process.env.SEM2_ATTENDANCE_SHEET_TAB?.trim()
+      ? process.env.SEM2_ATTENDANCE_SHEET_TAB.split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : availableTabs
+
+    // Match configured names flexibly (handles trailing spaces like "Morning Attendance ")
+    const targetTabs = configuredTabs
+      .map(
+        (wanted) =>
+          availableTabs.find((actual) => actual.trim().toLowerCase() === wanted.toLowerCase()) ||
+          wanted
+      )
+      .filter((tab, idx, arr) => arr.indexOf(tab) === idx)
+
+    const validRollSet = new Set(students.map((s) => s.rollNumber))
+    const studentMap = new Map(students.map((s) => [s.rollNumber, s]))
+    const morningTab = targetTabs.find((t) => /morning/i.test(t))
+    const afternoonTab = targetTabs.find((t) => /afternoon/i.test(t))
+
+    if (morningTab && afternoonTab) {
+      const [morningRows, afternoonRows] = await Promise.all([
+        getTabValues(sheets, attendanceSheetId, morningTab),
+        getTabValues(sheets, attendanceSheetId, afternoonTab),
+      ])
+      const result = parseSemester2MorningAfternoon(morningRows, afternoonRows, studentMap)
+      attendanceByRoll = result.attendanceByRoll
+      partialDayNotifications = result.notifications
+      dailyHeadcount = parseDailyHeadcount(morningRows, validRollSet)
+      attendanceTabsLoaded.push(morningTab.trim(), afternoonTab.trim())
+    } else {
+      const mergedSem2 = new Map()
+      for (const tabName of targetTabs) {
+        const sem2Rows = await getTabValues(sheets, attendanceSheetId, tabName)
+        const parsed = parseSemester2Attendance(sem2Rows, validRollSet)
+        if (parsed.size > 0) {
+          attendanceTabsLoaded.push(tabName.trim())
+          parsed.forEach((rec, roll) => {
+            if (!mergedSem2.has(roll)) {
+              mergedSem2.set(roll, { ...rec, sectionTab: tabName.trim() })
+            }
+          })
         }
-      })
+        if (dailyHeadcount.length === 0) {
+          dailyHeadcount = parseDailyHeadcount(sem2Rows, validRollSet)
+        }
+      }
+      attendanceByRoll = mergedSem2
     }
   }
 
@@ -163,18 +236,37 @@ async function fetchAllSheetsSnapshot() {
     (s) => s.attendance && typeof s.attendance.percentage === 'number'
   )
 
-  // 6. Fetch real daily headcount trend from "Morning Attendance" tab (non-blocking)
-  let dailyHeadcount = []
-  try {
-    const allAttTabs = await getSheetTabNames(sheets, attendanceSheetId)
-    const morningTab = allAttTabs.find((t) => /morning/i.test(t))
-    if (morningTab) {
-      const morningRows = await getTabValues(sheets, attendanceSheetId, morningTab)
-      const validRollSet = new Set(mergedStudents.map((s) => s.rollNumber))
-      dailyHeadcount = parseDailyHeadcount(morningRows, validRollSet)
+  // 6. Semester 1 only: attach per-student daily tracking from "Morning Attendance" tab
+  if (sem === 1) {
+    try {
+      const allAttTabs = await getSheetTabNames(sheets, attendanceSheetId)
+      const morningTab = allAttTabs.find((t) => /morning/i.test(t))
+      if (morningTab) {
+        const morningRows = await getTabValues(sheets, attendanceSheetId, morningTab)
+        const validRollSet = new Set(mergedStudents.map((s) => s.rollNumber))
+        dailyHeadcount = parseDailyHeadcount(morningRows, validRollSet)
+        studentDailyMap = parseStudentDailyAttendance(morningRows, validRollSet)
+      }
+    } catch (err) {
+      warnings.push(`Daily headcount trend unavailable: ${err.message}`)
     }
-  } catch (err) {
-    warnings.push(`Daily headcount trend unavailable: ${err.message}`)
+
+    mergedStudents.forEach((student) => {
+      const daily = studentDailyMap.get(student.rollNumber) || null
+      if (daily && student.attendance) {
+        student.attendance.dailyTracking = daily
+      } else if (daily) {
+        student.attendance = {
+          rollNumber: student.rollNumber,
+          sectionTab: student.section || 'Morning Attendance',
+          percentage: null,
+          attended: null,
+          conducted: null,
+          absent: null,
+          dailyTracking: daily,
+        }
+      }
+    })
   }
   const overallAvgAttendance =
     studentsWithAttendance.length > 0
@@ -187,6 +279,7 @@ async function fetchAllSheetsSnapshot() {
       : null
 
   return {
+    semester: sem,
     syncedAt: new Date().toISOString(),
     syncIntervalMs: CACHE_TTL_MS,
     readOnly: true,
@@ -201,18 +294,21 @@ async function fetchAllSheetsSnapshot() {
     },
     sectionSummary,
     dailyHeadcount,
+    partialDayNotifications,
     students: mergedStudents,
     warnings,
   }
 }
 
-async function getCachedSnapshot(force = false) {
+async function getCachedSnapshot(force = false, semester = 1) {
+  const sem = normalizeSemester(semester)
+  const slot = cacheBySemester[sem]
   const now = Date.now()
-  if (!force && cache.data && now - cache.fetchedAt < CACHE_TTL_MS) {
-    return cache.data
+  if (!force && slot.data && now - slot.fetchedAt < CACHE_TTL_MS) {
+    return slot.data
   }
-  const fresh = await fetchAllSheetsSnapshot()
-  cache = { data: fresh, fetchedAt: now }
+  const fresh = await fetchAllSheetsSnapshot(sem)
+  cacheBySemester[sem] = { data: fresh, fetchedAt: now }
   return fresh
 }
 
@@ -224,14 +320,16 @@ app.get('/api/health', (_req, res) => {
       process.env.STUDENTS_SHEET_ID &&
         process.env.ATTENDANCE_SHEET_ID
     ),
-    lastSyncedAt: cache.data?.syncedAt || null,
+    sem2Configured: Boolean(process.env.SEM2_ATTENDANCE_SHEET_URL?.trim()),
+    lastSyncedAt: cacheBySemester[1].data?.syncedAt || null,
   })
 })
 
 app.get('/api/dashboard', async (req, res) => {
   try {
     const force = req.query.refresh === '1'
-    const snapshot = await getCachedSnapshot(force)
+    const semester = normalizeSemester(req.query.semester)
+    const snapshot = await getCachedSnapshot(force, semester)
     res.json(snapshot)
   } catch (err) {
     res.status(500).json({ error: err.message || 'Failed to sync Google Sheets data.' })
@@ -240,8 +338,10 @@ app.get('/api/dashboard', async (req, res) => {
 
 app.get('/api/students', async (req, res) => {
   try {
-    const snapshot = await getCachedSnapshot(req.query.refresh === '1')
+    const semester = normalizeSemester(req.query.semester)
+    const snapshot = await getCachedSnapshot(req.query.refresh === '1', semester)
     res.json({
+      semester,
       syncedAt: snapshot.syncedAt,
       total: snapshot.students.length,
       students: snapshot.students,
@@ -254,12 +354,14 @@ app.get('/api/students', async (req, res) => {
 app.get('/api/students/:rollNumber', async (req, res) => {
   try {
     const target = normalizeRollNumber(req.params.rollNumber)
-    const snapshot = await getCachedSnapshot(false)
+    const semester = normalizeSemester(req.query.semester)
+    const snapshot = await getCachedSnapshot(false, semester)
     const match = snapshot.students.find((s) => s.rollNumber === target)
     if (!match) {
       return res.status(404).json({ error: `No student found for Roll Number "${target}".` })
     }
     return res.json({
+      semester,
       syncedAt: snapshot.syncedAt,
       student: match,
     })
@@ -270,8 +372,10 @@ app.get('/api/students/:rollNumber', async (req, res) => {
 
 app.get('/api/headcount', async (req, res) => {
   try {
-    const snapshot = await getCachedSnapshot(req.query.refresh === '1')
+    const semester = normalizeSemester(req.query.semester)
+    const snapshot = await getCachedSnapshot(req.query.refresh === '1', semester)
     res.json({
+      semester,
       syncedAt: snapshot.syncedAt,
       meta: snapshot.meta,
       sectionSummary: snapshot.sectionSummary,

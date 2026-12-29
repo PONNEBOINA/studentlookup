@@ -40,6 +40,7 @@ export default function App() {
     }
   }, [])
 
+  const [selectedSemester, setSelectedSemester] = useState(1)
   const [snapshot, setSnapshot] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -49,30 +50,41 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('')
   const [searchError, setSearchError] = useState('')
 
-  const loadData = useCallback(async ({ forceRefresh = false, silent = false } = {}) => {
-    try {
-      if (silent) {
-        setIsRefreshing(true)
-      } else {
-        setIsLoading(true)
-      }
-      setLoadError('')
-
-      const data = await fetchDashboardSnapshot({ forceRefresh })
-      setSnapshot(data)
-
-      setSelectedRoll((prev) => {
-        if (prev && data.students?.some((s) => s.rollNumber === prev)) {
-          return prev
+  const loadData = useCallback(
+    async ({ forceRefresh = false, silent = false, semester = selectedSemester } = {}) => {
+      try {
+        if (silent) {
+          setIsRefreshing(true)
+        } else {
+          setIsLoading(true)
         }
-        return data.students?.[0]?.rollNumber || ''
-      })
-    } catch (err) {
-      setLoadError(err.message || 'Unable to fetch data from the Google Sheets API.')
-    } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
-    }
+        setLoadError('')
+
+        const data = await fetchDashboardSnapshot({ forceRefresh, semester })
+        setSnapshot(data)
+
+        setSelectedRoll((prev) => {
+          if (prev && data.students?.some((s) => s.rollNumber === prev)) {
+            return prev
+          }
+          return data.students?.[0]?.rollNumber || ''
+        })
+      } catch (err) {
+        setLoadError(err.message || 'Unable to fetch data from the Google Sheets API.')
+      } finally {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
+    },
+    [selectedSemester]
+  )
+
+  const handleSemesterChange = useCallback((nextSemester) => {
+    const sem = nextSemester === 2 ? 2 : 1
+    setSelectedSemester(sem)
+    // Clear previous semester snapshot so stale attendance is never displayed
+    setSnapshot(null)
+    setLoadError('')
   }, [])
 
   // Initial fetch on mount
@@ -149,13 +161,15 @@ export default function App() {
         <Header
           activeSection={activeSection}
           selectedStudent={selectedStudent}
+          semester={selectedSemester}
+          onSemesterChange={handleSemesterChange}
           syncedAt={snapshot?.syncedAt}
           isRefreshing={isRefreshing}
           canGoBack={sectionHistory.length > 0}
           isSidebarCollapsed={isSidebarCollapsed}
           onGoBack={handleGoBack}
           onToggleSidebar={handleToggleSidebar}
-          onRefresh={() => loadData({ forceRefresh: true, silent: true })}
+          onRefresh={() => loadData({ forceRefresh: true, silent: true, semester: selectedSemester })}
           onEnterParentView={() => setIsParentView(true)}
         />
 
@@ -217,6 +231,13 @@ export default function App() {
               searchError={searchError}
               student={selectedStudent}
               meta={snapshot?.meta}
+              partialDayNotifications={snapshot?.partialDayNotifications || []}
+              onSelectNotificationRoll={(roll) => {
+                setSelectedRoll(roll)
+                setSearchQuery(roll)
+                setSearchError('')
+                navigateTo('attendance')
+              }}
               onNavigate={navigateTo}
             />
           ) : (

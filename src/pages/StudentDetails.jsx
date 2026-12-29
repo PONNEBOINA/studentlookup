@@ -4,6 +4,7 @@ import StudentProfile from '../components/StudentProfile'
 import AttendanceSummary from '../components/AttendanceSummary'
 import ExaminationTable from '../components/ExaminationTable'
 import HeadcountOverview from '../components/HeadcountOverview'
+import Leaderboards from '../components/Leaderboards'
 import { filterStudents } from '../services/studentService'
 
 function EmptyStudentState({ onOpenSearch }) {
@@ -231,6 +232,11 @@ export default function StudentDetails({
         dailyHeadcount={dailyHeadcount}
       />
     )
+  }
+
+  // Attendance & Academic Leaderboards
+  if (mode === 'leaderboards') {
+    return <Leaderboards students={allStudents} onSelectStudent={onSelectStudent} />
   }
 
   if (!student) {

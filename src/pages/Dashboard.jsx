@@ -1,6 +1,7 @@
 import { ArrowRight, CalendarCheck, FileSpreadsheet, Users } from 'lucide-react'
 import StudentSearch from '../components/StudentSearch'
 import StudentProfile from '../components/StudentProfile'
+import SmartNotifications from '../components/SmartNotifications'
 import { getAttendanceTone } from '../utils/calculations'
 
 export default function Dashboard({
@@ -11,6 +12,8 @@ export default function Dashboard({
   searchError,
   student,
   meta,
+  partialDayNotifications = [],
+  onSelectNotificationRoll,
   onNavigate,
 }) {
   const attendancePct =
@@ -72,6 +75,14 @@ export default function Dashboard({
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
+      {/* Smart Attendance Notifications (Semester 2 partial-day absences only) */}
+      {partialDayNotifications.length > 0 && (
+        <SmartNotifications
+          notifications={partialDayNotifications}
+          onSelectRoll={onSelectNotificationRoll}
+        />
+      )}
+
       {/* Compact Roll Number Search */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:px-5 sm:py-4">
         <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
