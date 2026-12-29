@@ -1,210 +1,147 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { AlertCircle, Loader2, RefreshCw } from 'lucide-react'
 import Sidebar from './components/Sidebar'
 import Header from './components/Header'
 import Dashboard from './pages/Dashboard'
 import StudentDetails from './pages/StudentDetails'
-import {
-  findStudentByIdentifier,
-  getAllStudents,
-  getStudentAcademicSummary,
-  getStudentEvents,
-  getStudentExaminations,
-} from './services/studentService'
-import {
-  getAttendanceAverages,
-  getAttendanceSummary,
-  getAvailableSemesters,
-  getDayWiseAttendance,
-  getMonthsForSemester,
-  getMonthlyAttendanceTrend,
-  getSubjectAttendance,
-  getWeeklyAttendance,
-} from './services/attendanceService'
-import {
-  getAvailableHeadcountDates,
-  getDailyHeadcountTrend,
-  getHeadcountByDate,
-} from './services/headcountService'
-
-const DEFAULT_STUDENT_ID = 'STU2026001'
+import { fetchDashboardSnapshot } from './services/api'
+import { findStudentByRollNumber } from './services/studentService'
 
 export default function App() {
-  const allStudents = useMemo(() => getAllStudents(), [])
-  const availableSemesters = useMemo(() => getAvailableSemesters(), [])
-  const headcountTrend = useMemo(() => getDailyHeadcountTrend(), [])
-  const headcountDates = useMemo(() => getAvailableHeadcountDates(), [])
-
-  const [selectedHeadcountDate, setSelectedHeadcountDate] = useState(
-    () => headcountDates[0] || ''
-  )
-
   const [activeSection, setActiveSection] = useState('dashboard')
+  const [sectionHistory, setSectionHistory] = useState([])
   const [isParentView, setIsParentView] = useState(false)
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
 
-  const [selectedStudent, setSelectedStudent] = useState(() =>
-    findStudentByIdentifier(DEFAULT_STUDENT_ID)
+  const navigateTo = useCallback(
+    (nextSection) => {
+      if (nextSection === activeSection) return
+      setSectionHistory((prev) => [...prev, activeSection])
+      setActiveSection(nextSection)
+    },
+    [activeSection]
   )
-  const [searchQuery, setSearchQuery] = useState(DEFAULT_STUDENT_ID)
+
+  const handleGoBack = useCallback(() => {
+    setSectionHistory((prev) => {
+      if (prev.length === 0) return prev
+      const previous = prev[prev.length - 1]
+      setActiveSection(previous)
+      return prev.slice(0, -1)
+    })
+  }, [])
+
+  const handleToggleSidebar = useCallback(() => {
+    if (window.innerWidth < 1024) {
+      setIsSidebarOpen((prev) => !prev)
+    } else {
+      setIsSidebarCollapsed((prev) => !prev)
+    }
+  }, [])
+
+  const [snapshot, setSnapshot] = useState(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [loadError, setLoadError] = useState('')
+
+  const [selectedRoll, setSelectedRoll] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
   const [searchError, setSearchError] = useState('')
 
-  const [selectedSemester, setSelectedSemester] = useState(availableSemesters[0] || 4)
-  const [selectedMonth, setSelectedMonth] = useState('All')
+  const loadData = useCallback(async ({ forceRefresh = false, silent = false } = {}) => {
+    try {
+      if (silent) {
+        setIsRefreshing(true)
+      } else {
+        setIsLoading(true)
+      }
+      setLoadError('')
 
-  const availableMonths = useMemo(
-    () => getMonthsForSemester(selectedSemester),
-    [selectedSemester]
-  )
+      const data = await fetchDashboardSnapshot({ forceRefresh })
+      setSnapshot(data)
 
-  const handleSemesterChange = (nextSemester) => {
-    setSelectedSemester(nextSemester)
-    setSelectedMonth('All')
-  }
+      setSelectedRoll((prev) => {
+        if (prev && data.students?.some((s) => s.rollNumber === prev)) {
+          return prev
+        }
+        return data.students?.[0]?.rollNumber || ''
+      })
+    } catch (err) {
+      setLoadError(err.message || 'Unable to fetch data from the Google Sheets API.')
+    } finally {
+      setIsLoading(false)
+      setIsRefreshing(false)
+    }
+  }, [])
+
+  // Initial fetch on mount
+  useEffect(() => {
+    loadData()
+  }, [loadData])
+
+  // Automatic periodic refresh using backend sync interval (default 60s)
+  useEffect(() => {
+    const intervalMs = snapshot?.syncIntervalMs || 60000
+    const id = setInterval(() => {
+      loadData({ silent: true })
+    }, intervalMs)
+    return () => clearInterval(id)
+  }, [snapshot?.syncIntervalMs, loadData])
+
+  const allStudents = snapshot?.students || []
+  const selectedStudent = selectedRoll
+    ? findStudentByRollNumber(allStudents, selectedRoll)
+    : null
 
   const handleSearch = (rawQuery) => {
-    const trimmed = rawQuery.trim()
+    const trimmed = String(rawQuery ?? '').trim()
     if (!trimmed) {
-      setSearchError('Please enter a Student ID (e.g., STU2026001) or MRU ID (e.g., MRU2026001).')
+      setSearchError('Please enter a Roll Number to search.')
       return
     }
-
-    const match = findStudentByIdentifier(trimmed)
+    const match = findStudentByRollNumber(allStudents, trimmed)
     if (!match) {
-      setSearchError(
-        `No student record found for "${trimmed}". Try STU2026001–STU2026006 or MRU2026001–MRU2026006.`
-      )
+      setSearchError(`No student record found for Roll Number "${trimmed.toUpperCase()}".`)
       return
     }
-
     setSearchError('')
-    setSelectedStudent(match)
-    setSearchQuery(trimmed.toUpperCase())
-    setSelectedSemester(match.semester)
-    setSelectedMonth('All')
+    setSelectedRoll(match.rollNumber)
+    setSearchQuery(match.rollNumber)
   }
 
   const handleClearSearch = () => {
     setSearchQuery('')
     setSearchError('')
-    setSelectedStudent(null)
+    setSelectedRoll('')
   }
 
   const handleSelectStudent = (student) => {
-    setSelectedStudent(student)
-    setSearchQuery(student.studentId)
+    setSelectedRoll(student.rollNumber)
+    setSearchQuery(student.rollNumber)
     setSearchError('')
-    setSelectedSemester(student.semester)
-    setSelectedMonth('All')
-    setActiveSection('dashboard')
+    navigateTo('dashboard')
   }
 
-  // Derived student-specific data (all dynamically calculated from service layer)
-  const studentId = selectedStudent?.studentId
-
-  const attendanceSummary = useMemo(() => {
-    if (!studentId) return { conducted: 0, attended: 0, absent: 0, percentage: 0 }
-    return getAttendanceSummary({
-      studentId,
-      semester: selectedSemester,
-      month: selectedMonth,
-    })
-  }, [studentId, selectedSemester, selectedMonth])
-
-  const subjectAttendance = useMemo(() => {
-    if (!studentId) return []
-    return getSubjectAttendance({
-      studentId,
-      semester: selectedSemester,
-      month: selectedMonth,
-    })
-  }, [studentId, selectedSemester, selectedMonth])
-
-  const monthlyTrend = useMemo(() => {
-    if (!studentId) return []
-    return getMonthlyAttendanceTrend({
-      studentId,
-      semester: selectedSemester,
-    })
-  }, [studentId, selectedSemester])
-
-  const weeklyAttendance = useMemo(() => {
-    if (!studentId) return []
-    return getWeeklyAttendance({
-      studentId,
-      semester: selectedSemester,
-      month: selectedMonth,
-    })
-  }, [studentId, selectedSemester, selectedMonth])
-
-  const dayWiseAttendance = useMemo(() => {
-    if (!studentId) return []
-    return getDayWiseAttendance({
-      studentId,
-      semester: selectedSemester,
-      month: selectedMonth,
-    })
-  }, [studentId, selectedSemester, selectedMonth])
-
-  const attendanceAverages = useMemo(() => {
-    if (!studentId) {
-      return {
-        monthlyAverage: 0,
-        weeklyAverage: 0,
-        monthsCount: 0,
-        weeksCount: 0,
-        dayCounts: { total: 0, present: 0, partial: 0, absent: 0 },
-      }
-    }
-    return getAttendanceAverages({
-      studentId,
-      semester: selectedSemester,
-      month: selectedMonth,
-    })
-  }, [studentId, selectedSemester, selectedMonth])
-
-  const examRows = useMemo(() => {
-    if (!studentId) return []
-    return getStudentExaminations(studentId, selectedSemester)
-  }, [studentId, selectedSemester])
-
-  const academicSummary = useMemo(() => {
-    if (!studentId) return { obtained: 0, maxTotal: 0, percentage: 0 }
-    return getStudentAcademicSummary(studentId, selectedSemester)
-  }, [studentId, selectedSemester])
-
-  const selectedHeadcount = useMemo(
-    () => getHeadcountByDate(selectedHeadcountDate),
-    [selectedHeadcountDate]
-  )
-
-  const events = useMemo(() => {
-    if (!studentId) return []
-    return getStudentEvents(studentId)
-  }, [studentId])
-
-  // Parent Presentation Mode hides the sidebar and administrative navigation completely
   if (isParentView) {
     return (
       <StudentDetails
         mode="parent"
         student={selectedStudent}
-        semester={selectedSemester}
-        attendanceSummary={attendanceSummary}
-        subjectAttendance={subjectAttendance}
-        examRows={examRows}
-        academicSummary={academicSummary}
-        events={events}
+        meta={snapshot?.meta}
+        sectionSummary={snapshot?.sectionSummary || []}
         onExitParentView={() => setIsParentView(false)}
       />
     )
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/20 to-indigo-50/20 text-slate-900">
       <Sidebar
         activeSection={activeSection}
-        onSelectSection={setActiveSection}
+        onSelectSection={navigateTo}
         isOpen={isSidebarOpen}
+        isCollapsed={isSidebarCollapsed}
         onClose={() => setIsSidebarOpen(false)}
       />
 
@@ -212,12 +149,63 @@ export default function App() {
         <Header
           activeSection={activeSection}
           selectedStudent={selectedStudent}
-          onOpenMenu={() => setIsSidebarOpen(true)}
+          syncedAt={snapshot?.syncedAt}
+          isRefreshing={isRefreshing}
+          canGoBack={sectionHistory.length > 0}
+          isSidebarCollapsed={isSidebarCollapsed}
+          onGoBack={handleGoBack}
+          onToggleSidebar={handleToggleSidebar}
+          onRefresh={() => loadData({ forceRefresh: true, silent: true })}
           onEnterParentView={() => setIsParentView(true)}
         />
 
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          {activeSection === 'dashboard' ? (
+        <main key={activeSection} className="animate-fade-in flex-1 px-4 py-4 sm:px-6 sm:py-5">
+          {isLoading ? (
+            <div className="mx-auto flex max-w-2xl flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-6 py-16 text-center shadow-xs">
+              <Loader2 className="h-7 w-7 animate-spin text-blue-600" />
+              <h2 className="mt-4 text-base font-semibold text-slate-900">
+                Syncing Google Sheets…
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Fetching student details, attendance percentages, and marks (read-only).
+              </p>
+            </div>
+          ) : loadError && !snapshot ? (
+            <div className="mx-auto max-w-2xl rounded-xl border border-rose-200 bg-white p-6 shadow-xs">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Unable to Load Live Sheet Data
+                  </h2>
+                  <p className="mt-1 text-sm text-rose-700">{loadError}</p>
+                  <p className="mt-2 text-xs text-slate-500">
+                    Start the read-only backend with{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-800">
+                      npm run server
+                    </code>{' '}
+                    after filling in your{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-800">
+                      .env
+                    </code>{' '}
+                    file (copied from{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-800">
+                      .env.example
+                    </code>
+                    ).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => loadData({ forceRefresh: true })}
+                    className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#0f1e36] px-4 py-2 text-xs font-medium text-white hover:bg-[#162a4a]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Retry Sync</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : activeSection === 'dashboard' ? (
             <Dashboard
               searchQuery={searchQuery}
               onSearchQueryChange={(val) => {
@@ -228,17 +216,17 @@ export default function App() {
               onClearSearch={handleClearSearch}
               searchError={searchError}
               student={selectedStudent}
-              attendanceSummary={attendanceSummary}
-              academicSummary={academicSummary}
-              eventsCount={events.length}
-              semester={selectedSemester}
-              onNavigate={setActiveSection}
+              meta={snapshot?.meta}
+              onNavigate={navigateTo}
             />
           ) : (
             <StudentDetails
               mode={activeSection}
               student={selectedStudent}
               allStudents={allStudents}
+              meta={snapshot?.meta}
+              sectionSummary={snapshot?.sectionSummary || []}
+              dailyHeadcount={snapshot?.dailyHeadcount || []}
               searchQuery={searchQuery}
               onSearchQueryChange={(val) => {
                 setSearchQuery(val)
@@ -248,26 +236,7 @@ export default function App() {
               onClearSearch={handleClearSearch}
               searchError={searchError}
               onSelectStudent={handleSelectStudent}
-              semester={selectedSemester}
-              availableSemesters={availableSemesters}
-              onSemesterChange={handleSemesterChange}
-              month={selectedMonth}
-              availableMonths={availableMonths}
-              onMonthChange={setSelectedMonth}
-              attendanceSummary={attendanceSummary}
-              attendanceAverages={attendanceAverages}
-              monthlyTrend={monthlyTrend}
-              weeklyAttendance={weeklyAttendance}
-              dayWiseAttendance={dayWiseAttendance}
-              subjectAttendance={subjectAttendance}
-              examRows={examRows}
-              academicSummary={academicSummary}
-              events={events}
-              headcountTrend={headcountTrend}
-              selectedHeadcount={selectedHeadcount}
-              headcountDates={headcountDates}
-              onHeadcountDateChange={setSelectedHeadcountDate}
-              onOpenSearch={() => setActiveSection('search')}
+              onOpenSearch={() => navigateTo('search')}
             />
           )}
         </main>

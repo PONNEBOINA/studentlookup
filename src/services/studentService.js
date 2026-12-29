@@ -1,56 +1,37 @@
-import { STUDENTS } from '../data/students'
-import { EXAMINATION_RESULTS } from '../data/examinations'
-import { EVENTS_BY_STUDENT } from '../data/events'
-import { calculateOverallAcademicPerformance } from '../utils/calculations'
-
 /**
- * Student data access layer.
- * All UI components consume data through these functions so switching to
- * MongoDB REST APIs or Google Sheets later requires editing only this module.
+ * Pure helper functions for searching, filtering, and summarizing real student records
+ * fetched from the read-only Google Sheets backend.
  */
 
-export function getAllStudents() {
-  return [...STUDENTS]
+export function normalizeRoll(value = '') {
+  return String(value ?? '').trim().toUpperCase()
 }
 
-export function findStudentByIdentifier(rawQuery) {
-  if (!rawQuery) return null
-  const normalized = rawQuery.trim().toUpperCase()
+export function findStudentByRollNumber(students = [], rawQuery = '') {
+  const normalized = normalizeRoll(rawQuery)
   if (!normalized) return null
-
-  return (
-    STUDENTS.find(
-      (student) =>
-        student.studentId.toUpperCase() === normalized ||
-        student.mruId.toUpperCase() === normalized
-    ) || null
-  )
+  return students.find((student) => normalizeRoll(student.rollNumber) === normalized) || null
 }
 
-export function filterStudentsByQuery(rawQuery) {
-  if (!rawQuery || !rawQuery.trim()) return [...STUDENTS]
-  const q = rawQuery.trim().toLowerCase()
-
-  return STUDENTS.filter(
+export function filterStudents(students = [], rawQuery = '') {
+  const q = String(rawQuery ?? '').trim().toLowerCase()
+  if (!q) return students
+  return students.filter(
     (student) =>
-      student.studentId.toLowerCase().includes(q) ||
-      student.mruId.toLowerCase().includes(q) ||
+      student.rollNumber.toLowerCase().includes(q) ||
       student.name.toLowerCase().includes(q) ||
-      student.department.toLowerCase().includes(q)
+      student.branch.toLowerCase().includes(q) ||
+      student.section.toLowerCase().includes(q)
   )
 }
 
-export function getStudentExaminations(studentId, semester) {
-  const byStudent = EXAMINATION_RESULTS[studentId]
-  if (!byStudent) return []
-  return byStudent[semester] ? [...byStudent[semester]] : []
-}
-
-export function getStudentAcademicSummary(studentId, semester) {
-  const rows = getStudentExaminations(studentId, semester)
-  return calculateOverallAcademicPerformance(rows)
-}
-
-export function getStudentEvents(studentId) {
-  return EVENTS_BY_STUDENT[studentId] ? [...EVENTS_BY_STUDENT[studentId]] : []
+export function formatSyncTime(isoString) {
+  if (!isoString) return 'Not synced yet'
+  const date = new Date(isoString)
+  if (Number.isNaN(date.getTime())) return 'Not synced yet'
+  return date.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
 }

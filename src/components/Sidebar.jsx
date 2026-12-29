@@ -17,7 +17,13 @@ const NAV_ITEMS = [
   { id: 'events', label: 'Events & Activities', icon: Award },
 ]
 
-export default function Sidebar({ activeSection, onSelectSection, isOpen, onClose }) {
+export default function Sidebar({
+  activeSection,
+  onSelectSection,
+  isOpen,
+  isCollapsed,
+  onClose,
+}) {
   const handleSelect = (id) => {
     onSelectSection(id)
     onClose?.()
@@ -35,9 +41,9 @@ export default function Sidebar({ activeSection, onSelectSection, isOpen, onClos
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col bg-[#0f1e36] text-white transition-transform duration-200 ease-out lg:static lg:translate-x-0 print:hidden ${
-          isOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col bg-[#0f1e36] text-white transition-all duration-250 ease-out lg:static lg:translate-x-0 print:hidden ${
+          isOpen ? 'translate-x-0 w-60' : '-translate-x-full w-60'
+        } ${isCollapsed ? 'lg:w-0 lg:overflow-hidden lg:opacity-0' : 'lg:w-60 lg:opacity-100'}`}
       >
         {/* Brand mark */}
         <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
@@ -46,7 +52,7 @@ export default function Sidebar({ activeSection, onSelectSection, isOpen, onClos
               MRU
             </div>
             <div className="leading-tight">
-              <div className="text-sm font-semibold tracking-tight text-white">Student 360°</div>
+              <div className="text-sm font-semibold tracking-tight text-white">Students Lookup</div>
               <div className="text-[11px] text-slate-400">Academic Portal</div>
             </div>
           </div>
