@@ -15,9 +15,11 @@ export async function fetchDashboardSnapshot({ forceRefresh = false, semester = 
   const payload = await response.json().catch(() => ({}))
 
   if (!response.ok) {
-    throw new Error(
-      payload.error || `Failed to load student data (HTTP ${response.status}).`
-    )
+    const message =
+      typeof payload.error === 'string'
+        ? payload.error
+        : payload.error?.message || payload.message || `Failed to load student data (HTTP ${response.status}).`
+    throw new Error(message)
   }
 
   return payload
