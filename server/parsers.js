@@ -837,10 +837,14 @@ export function parseSemester2MorningAfternoon(
             ? 'Absent'
             : 'Present'
 
+      // Working-day logic: Present if student attended at least one session (Morning OR Afternoon)
+      const isDayPresent = mStatus === 'Present' || aStatus === 'Present'
+
       days.push({
         date,
         monthKey: monthByDate.get(date) || '',
         status: dayStatus,
+        isDayPresent,
         morningStatus: mStatus,
         afternoonStatus: aStatus,
       })
@@ -848,93 +852,120 @@ export function parseSemester2MorningAfternoon(
 
     const morningStats = calcStats(mPresent, mAbsent)
     const afternoonStats = calcStats(aPresent, aAbsent)
-    const combinedStats = calcStats(mPresent + aPresent, mAbsent + aAbsent)
+    const totalWorkingDays = days.length
+    const daysAttended = days.filter((d) => d.isDayPresent).length
+    const daysMissed = totalWorkingDays - daysAttended
+    const workingDayStats = {
+      present: daysAttended,
+      absent: daysMissed,
+      total: totalWorkingDays,
+      percentage:
+        totalWorkingDays > 0
+          ? Number(((daysAttended / totalWorkingDays) * 100).toFixed(1))
+          : null,
+    }
 
-    // Monthly & Weekly combined + separate stats
+    // Monthly working-day stats (day is Present if at least one session attended)
     const monthMap = new Map()
     days.forEach((d) => {
       if (!monthMap.has(d.monthKey)) {
         monthMap.set(d.monthKey, {
           label: d.monthKey,
           present: 0,
+          absent: 0,
           total: 0,
           mPresent: 0,
+          mAbsent: 0,
           mTotal: 0,
           aPresent: 0,
+          aAbsent: 0,
           aTotal: 0,
         })
       }
       const m = monthMap.get(d.monthKey)
+      m.total += 1
+      if (d.isDayPresent) m.present += 1
+      else m.absent += 1
+
       if (d.morningStatus) {
         m.mTotal += 1
-        m.total += 1
-        if (d.morningStatus === 'Present') {
-          m.mPresent += 1
-          m.present += 1
-        }
+        if (d.morningStatus === 'Present') m.mPresent += 1
+        else m.mAbsent += 1
       }
       if (d.afternoonStatus) {
         m.aTotal += 1
-        m.total += 1
-        if (d.afternoonStatus === 'Present') {
-          m.aPresent += 1
-          m.present += 1
-        }
+        if (d.afternoonStatus === 'Present') m.aPresent += 1
+        else m.aAbsent += 1
       }
     })
     const monthly = Array.from(monthMap.values()).map((m) => ({
       label: m.label,
       present: m.present,
+      absent: m.absent,
       total: m.total,
       percentage: m.total > 0 ? Number(((m.present / m.total) * 100).toFixed(1)) : 0,
       morningPercentage: m.mTotal > 0 ? Number(((m.mPresent / m.mTotal) * 100).toFixed(1)) : null,
       afternoonPercentage: m.aTotal > 0 ? Number(((m.aPresent / m.aTotal) * 100).toFixed(1)) : null,
     }))
 
-    const weekly = []
-    for (let i = 0; i < days.length; i += 5) {
-      const chunk = days.slice(i, i + 5)
-      let p = 0
-      let t = 0
-      chunk.forEach((d) => {
-        if (d.morningStatus) {
-          t += 1
-          if (d.morningStatus === 'Present') p += 1
-        }
-        if (d.afternoonStatus) {
-          t += 1
-          if (d.afternoonStatus === 'Present') p += 1
-        }
-      })
-      weekly.push({
-        label: `W${Math.floor(i / 5) + 1}`,
-        range: chunk.length > 1 ? `${chunk[0].date} – ${chunk[chunk.length - 1].date}` : chunk[0].date,
-        present: p,
-        total: t,
-        percentage: t > 0 ? Number(((p / t) * 100).toFixed(1)) : 0,
-      })
+    // Weekly working-day stats grouped by actual calendar week (Monday–Sunday) with clear date range
+    const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    const formatShortLabel = (dateStr) => {
+      const p = parseDateLabel(dateStr)
+      if (!p) return dateStr
+      return `${p.day} ${MONTH_SHORT[p.month - 1] || ''}`.trim()
     }
+    const getWeekBucket = (dateStr) => {
+      const p = parseDateLabel(dateStr)
+      if (!p) return { key: dateStr, start: dateStr, end: dateStr }
+      const dt = new Date(Date.UTC(p.year, p.month - 1, p.day))
+      const dayOfWeek = dt.getUTCDay() // 0=Sun..6=Sat
+      const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
+      const monday = new Date(dt)
+      monday.setUTCDate(dt.getUTCDate() + diffToMonday)
+      const key = `${monday.getUTCFullYear()}-${String(monday.getUTCMonth() + 1).padStart(2, '0')}-${String(monday.getUTCDate()).padStart(2, '0')}`
+      return { key }
+    }
+
+    const weekMap = new Map()
+    days.forEach((d) => {
+      const { key } = getWeekBucket(d.date)
+      if (!weekMap.has(key)) {
+        weekMap.set(key, { key, dates: [], present: 0, absent: 0, total: 0 })
+      }
+      const w = weekMap.get(key)
+      w.dates.push(d.date)
+      w.total += 1
+      if (d.isDayPresent) w.present += 1
+      else w.absent += 1
+    })
+
+    const weekly = Array.from(weekMap.values())
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((w, idx) => {
+        const first = w.dates[0]
+        const last = w.dates[w.dates.length - 1]
+        const range = first === last ? formatShortLabel(first) : `${formatShortLabel(first)} – ${formatShortLabel(last)}`
+        return {
+          label: range,
+          weekCode: `W${idx + 1}`,
+          range,
+          present: w.present,
+          absent: w.absent,
+          total: w.total,
+          percentage: w.total > 0 ? Number(((w.present / w.total) * 100).toFixed(1)) : 0,
+        }
+      })
 
     const windowSize = Math.min(5, Math.floor(days.length / 2))
     let trend = 'Steady'
     let trendDelta = 0
     if (windowSize >= 2) {
-      const scoreChunk = (arr) => {
-        let p = 0
-        let t = 0
-        arr.forEach((d) => {
-          if (d.morningStatus) {
-            t += 1
-            if (d.morningStatus === 'Present') p += 1
-          }
-          if (d.afternoonStatus) {
-            t += 1
-            if (d.afternoonStatus === 'Present') p += 1
-          }
-        })
-        return t > 0 ? (p / t) * 100 : 0
-      }
-      trendDelta = Number((scoreChunk(days.slice(-windowSize)) - scoreChunk(days.slice(-(windowSize * 2), -windowSize))).toFixed(1))
+      const scoreChunk = (arr) =>
+        arr.length > 0 ? (arr.filter((d) => d.isDayPresent).length / arr.length) * 100 : 0
+      trendDelta = Number(
+        (scoreChunk(days.slice(-windowSize)) - scoreChunk(days.slice(-(windowSize * 2), -windowSize))).toFixed(1)
+      )
       if (trendDelta >= 5) trend = 'Improving'
       else if (trendDelta <= -5) trend = 'Declining'
     }
@@ -942,14 +973,14 @@ export function parseSemester2MorningAfternoon(
     attendanceByRoll.set(roll, {
       rollNumber: roll,
       sectionTab: 'Morning & Afternoon',
-      percentage: combinedStats.percentage,
-      attended: combinedStats.present,
-      conducted: combinedStats.total,
-      absent: combinedStats.absent,
+      percentage: workingDayStats.percentage,
+      attended: workingDayStats.present,
+      conducted: workingDayStats.total,
+      absent: workingDayStats.absent,
       sessionBreakdown: {
         morning: morningStats,
         afternoon: afternoonStats,
-        combined: combinedStats,
+        combined: workingDayStats,
         partialDaysCount: partialDays.length,
         partialDays,
       },
