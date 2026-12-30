@@ -67,6 +67,7 @@ async function fetchSnapshot(semester = 1) {
   let dailyHeadcount = []
   let studentDailyMap = new Map()
   let partialDayNotifications = []
+  let sem2Dashboard = null
 
   if (sem === 1) {
     const configuredTabs = process.env.ATTENDANCE_SHEET_TABS?.trim()
@@ -103,6 +104,7 @@ async function fetchSnapshot(semester = 1) {
     const studentMap = new Map(students.map((s) => [s.rollNumber, s]))
     const morningTab = targetTabs.find((t) => /morning/i.test(t))
     const afternoonTab = targetTabs.find((t) => /afternoon/i.test(t))
+    const dashboardTab = availableTabs.find((t) => /attendance.?dashboard/i.test(t))
 
     if (morningTab && afternoonTab) {
       const [morningRows, afternoonRows] = await Promise.all([
@@ -130,6 +132,27 @@ async function fetchSnapshot(semester = 1) {
         }
       }
       attendanceByRoll = mergedSem2
+    }
+
+    if (dashboardTab) {
+      try {
+        const dashRows = await getTabValues(sheets, attendanceSheetId, dashboardTab)
+        const overall = {}
+        for (let r = 4; r < Math.min(dashRows.length, 15); r += 1) {
+          const label = String(dashRows[r]?.[1] ?? '').trim()
+          const val = String(dashRows[r]?.[2] ?? '').trim()
+          if (label && val) overall[label] = val
+        }
+        sem2Dashboard = {
+          tabName: dashboardTab.trim(),
+          title: String(dashRows[1]?.[1] ?? '').trim(),
+          selectedDate: String(dashRows[4]?.[8] ?? '').trim(),
+          overall,
+        }
+        attendanceTabsLoaded.push(dashboardTab.trim())
+      } catch (err) {
+        warnings.push(`Attendance_Dashboard tab could not be loaded: ${err.message}`)
+      }
     }
   }
 
@@ -248,6 +271,7 @@ async function fetchSnapshot(semester = 1) {
     sectionSummary,
     dailyHeadcount,
     partialDayNotifications,
+    sem2Dashboard,
     students: mergedStudents,
     warnings,
   }
