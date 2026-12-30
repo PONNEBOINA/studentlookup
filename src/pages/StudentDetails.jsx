@@ -32,6 +32,7 @@ export default function StudentDetails({
   meta,
   sectionSummary = [],
   dailyHeadcount = [],
+  sem2Dashboard = null,
   searchQuery,
   onSearchQueryChange,
   onSearch,
@@ -230,6 +231,7 @@ export default function StudentDetails({
         meta={meta}
         sectionSummary={sectionSummary}
         dailyHeadcount={dailyHeadcount}
+        sem2Dashboard={sem2Dashboard}
       />
     )
   }

@@ -990,3 +990,91 @@ export function parseSemester2MorningAfternoon(
 
   return { attendanceByRoll, notifications }
 }
+
+/**
+ * 8. Parse the structured Semester 2 `Attendance_Dashboard` subsheet:
+ *   - Module 1: Overall Analysis
+ *   - Section-wise Overall
+ *   - Branch-wise Overall
+ *   - Module 2: Date-Selection Headcount (Section-wise & Branch-wise)
+ */
+export function parseAttendanceDashboardSheet(rows = []) {
+  if (!rows.length) return null
+
+  const cell = (r, c) => String(rows[r]?.[c] ?? '').trim()
+
+  const readTable = (startCol, headerRowIdx, colCount, maxRows = 30) => {
+    const out = []
+    for (let r = headerRowIdx + 1; r < Math.min(rows.length, headerRowIdx + 1 + maxRows); r += 1) {
+      const first = cell(r, startCol)
+      if (!first) break
+      const values = []
+      for (let c = 0; c < colCount; c += 1) {
+        values.push(cell(r, startCol + c))
+      }
+      out.push(values)
+      if (first.toLowerCase() === 'total') break
+    }
+    return out
+  }
+
+  // Module 1 — Overall Analysis (Cols B–C, rows 4–12)
+  const overall = {}
+  for (let r = 4; r <= 12; r += 1) {
+    const label = cell(r, 1)
+    const val = cell(r, 2)
+    if (label && val) overall[label] = val
+  }
+
+  // Section-wise Overall (find row where Col B === "Section-wise Overall")
+  let sectionOverallRow = -1
+  let branchOverallRow = -1
+  let sectionHeadcountRow = -1
+  let branchHeadcountRow = -1
+  for (let r = 0; r < Math.min(rows.length, 60); r += 1) {
+    const b = cell(r, 1).toLowerCase()
+    const h = cell(r, 7).toLowerCase()
+    if (b === 'section-wise overall') sectionOverallRow = r
+    if (b === 'branch-wise overall') branchOverallRow = r
+    if (h === 'section-wise headcount') sectionHeadcountRow = r
+    if (h === 'branch-wise headcount') branchHeadcountRow = r
+  }
+
+  const mapOverallRow = (vals) => ({
+    name: vals[0] || '',
+    strength: vals[1] || '',
+    morningPct: vals[2] || '',
+    afternoonPct: vals[3] || '',
+    overallPct: vals[4] || '',
+  })
+
+  const mapHeadcountRow = (vals) => ({
+    name: vals[0] || '',
+    totalStrength: vals[1] || '',
+    morningPresent: vals[2] || '',
+    morningAbsent: vals[3] || '',
+    morningPct: vals[4] || '',
+    afternoonPresent: vals[5] || '',
+    afternoonPct: vals[6] || '',
+  })
+
+  const sectionOverall =
+    sectionOverallRow !== -1 ? readTable(1, sectionOverallRow + 1, 5, 25).map(mapOverallRow) : []
+  const branchOverall =
+    branchOverallRow !== -1 ? readTable(1, branchOverallRow + 1, 5, 25).map(mapOverallRow) : []
+  const sectionHeadcount =
+    sectionHeadcountRow !== -1 ? readTable(7, sectionHeadcountRow + 1, 7, 25).map(mapHeadcountRow) : []
+  const branchHeadcount =
+    branchHeadcountRow !== -1 ? readTable(7, branchHeadcountRow + 1, 7, 25).map(mapHeadcountRow) : []
+
+  return {
+    tabName: 'Attendance_Dashboard',
+    title: cell(1, 1) || 'SEM 2 — Real-Time Attendance Dashboard',
+    selectedDate: cell(4, 8),
+    overall,
+    sectionOverall,
+    branchOverall,
+    sectionHeadcount,
+    branchHeadcount,
+  }
+}

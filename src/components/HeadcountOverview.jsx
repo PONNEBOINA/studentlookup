@@ -100,6 +100,7 @@ export default function HeadcountOverview({
   meta,
   sectionSummary = [],
   dailyHeadcount = [],
+  sem2Dashboard = null,
 }) {
   const [sortMode, setSortMode] = useState('high') // 'high' | 'low' | 'size'
   const [selectedDayIdx, setSelectedDayIdx] = useState(null)
@@ -171,6 +172,201 @@ export default function HeadcountOverview({
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
+      {/* Semester 2 Attendance_Dashboard Modules (Module 1, Module 2, Section & Branch Overall/Headcount) */}
+      {sem2Dashboard && (
+        <div className="space-y-5">
+          {/* Module 1 — Overall Analysis */}
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Module 1 — Overall Analysis (Attendance_Dashboard)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Live summary pulled directly from your Semester 2 Attendance_Dashboard subsheet
+                </p>
+              </div>
+              {sem2Dashboard.selectedDate && (
+                <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700 tabular-nums">
+                  Sheet Date: {sem2Dashboard.selectedDate}
+                </span>
+              )}
+            </div>
+            <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {Object.entries(sem2Dashboard.overall || {}).map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+                  <dt className="text-[11px] font-medium text-slate-500">{label}</dt>
+                  <dd className="mt-0.5 text-lg font-semibold tabular-nums text-slate-900">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          {/* Module 2 — Date-Selection Headcount (Section-wise & Branch-wise) */}
+          {(sem2Dashboard.sectionHeadcount?.length > 0 || sem2Dashboard.branchHeadcount?.length > 0) && (
+            <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Module 2 — Date-Selection Headcount {sem2Dashboard.selectedDate ? `(${sem2Dashboard.selectedDate})` : ''}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Section-wise and Branch-wise headcount from Attendance_Dashboard
+                </p>
+              </div>
+
+              {sem2Dashboard.sectionHeadcount?.length > 0 && (
+                <div className="table-scroll overflow-x-auto border-b border-slate-100">
+                  <div className="bg-slate-50/60 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 sm:px-6">
+                    Section-wise Headcount
+                  </div>
+                  <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-y border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        <th className="px-5 py-2.5 sm:px-6">Section</th>
+                        <th className="px-3 py-2.5 text-right">Strength</th>
+                        <th className="px-3 py-2.5 text-right">Morning P</th>
+                        <th className="px-3 py-2.5 text-right">Morning A</th>
+                        <th className="px-3 py-2.5 text-right">Morning %</th>
+                        <th className="px-3 py-2.5 text-right">Afternoon P</th>
+                        <th className="px-5 py-2.5 text-right sm:px-6">Afternoon %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {sem2Dashboard.sectionHeadcount.map((row) => (
+                        <tr
+                          key={row.name}
+                          className={row.name.toLowerCase() === 'total' ? 'bg-slate-50 font-semibold text-slate-900' : 'hover:bg-slate-50/60'}
+                        >
+                          <td className="px-5 py-2.5 sm:px-6">{row.name}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{row.totalStrength}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700">{row.morningPresent}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-rose-700">{row.morningAbsent}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{row.morningPct}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{row.afternoonPresent}</td>
+                          <td className="px-5 py-2.5 text-right tabular-nums sm:px-6">{row.afternoonPct}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {sem2Dashboard.branchHeadcount?.length > 0 && (
+                <div className="table-scroll overflow-x-auto">
+                  <div className="bg-slate-50/60 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 sm:px-6">
+                    Branch-wise Headcount
+                  </div>
+                  <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-y border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        <th className="px-5 py-2.5 sm:px-6">Branch</th>
+                        <th className="px-3 py-2.5 text-right">Strength</th>
+                        <th className="px-3 py-2.5 text-right">Morning P</th>
+                        <th className="px-3 py-2.5 text-right">Morning A</th>
+                        <th className="px-3 py-2.5 text-right">Morning %</th>
+                        <th className="px-3 py-2.5 text-right">Afternoon P</th>
+                        <th className="px-5 py-2.5 text-right sm:px-6">Afternoon %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {sem2Dashboard.branchHeadcount.map((row) => (
+                        <tr
+                          key={row.name}
+                          className={row.name.toLowerCase() === 'total' ? 'bg-slate-50 font-semibold text-slate-900' : 'hover:bg-slate-50/60'}
+                        >
+                          <td className="px-5 py-2.5 sm:px-6">{row.name}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{row.totalStrength}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700">{row.morningPresent}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-rose-700">{row.morningAbsent}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{row.morningPct}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{row.afternoonPresent}</td>
+                          <td className="px-5 py-2.5 text-right tabular-nums sm:px-6">{row.afternoonPct}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Section-wise & Branch-wise Overall */}
+          {(sem2Dashboard.sectionOverall?.length > 0 || sem2Dashboard.branchOverall?.length > 0) && (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              {sem2Dashboard.sectionOverall?.length > 0 && (
+                <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
+                  <div className="border-b border-slate-100 px-5 py-3.5">
+                    <h3 className="text-sm font-semibold text-slate-900">Section-wise Overall</h3>
+                  </div>
+                  <div className="table-scroll overflow-x-auto">
+                    <table className="w-full min-w-[400px] border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                          <th className="px-4 py-2.5">Section</th>
+                          <th className="px-3 py-2.5 text-right">Strength</th>
+                          <th className="px-3 py-2.5 text-right">Morning %</th>
+                          <th className="px-3 py-2.5 text-right">Afternoon %</th>
+                          <th className="px-4 py-2.5 text-right">Overall %</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {sem2Dashboard.sectionOverall.map((row) => (
+                          <tr
+                            key={row.name}
+                            className={row.name.toLowerCase() === 'total' ? 'bg-slate-50 font-semibold text-slate-900' : 'hover:bg-slate-50/60'}
+                          >
+                            <td className="px-4 py-2">{row.name}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{row.strength}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{row.morningPct}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{row.afternoonPct}</td>
+                            <td className="px-4 py-2 text-right font-semibold tabular-nums">{row.overallPct}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              {sem2Dashboard.branchOverall?.length > 0 && (
+                <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
+                  <div className="border-b border-slate-100 px-5 py-3.5">
+                    <h3 className="text-sm font-semibold text-slate-900">Branch-wise Overall</h3>
+                  </div>
+                  <div className="table-scroll overflow-x-auto">
+                    <table className="w-full min-w-[400px] border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                          <th className="px-4 py-2.5">Branch</th>
+                          <th className="px-3 py-2.5 text-right">Strength</th>
+                          <th className="px-3 py-2.5 text-right">Morning %</th>
+                          <th className="px-3 py-2.5 text-right">Afternoon %</th>
+                          <th className="px-4 py-2.5 text-right">Overall %</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {sem2Dashboard.branchOverall.map((row) => (
+                          <tr
+                            key={row.name}
+                            className={row.name.toLowerCase() === 'total' ? 'bg-slate-50 font-semibold text-slate-900' : 'hover:bg-slate-50/60'}
+                          >
+                            <td className="px-4 py-2">{row.name}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{row.strength}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{row.morningPct}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{row.afternoonPct}</td>
+                            <td className="px-4 py-2 text-right font-semibold tabular-nums">{row.overallPct}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 0. Daily Headcount (Today / Yesterday / Stock-rate Trend) */}
       {todayRecord && (
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">

@@ -248,6 +248,7 @@ export default function App() {
               meta={snapshot?.meta}
               sectionSummary={snapshot?.sectionSummary || []}
               dailyHeadcount={snapshot?.dailyHeadcount || []}
+              sem2Dashboard={snapshot?.sem2Dashboard || null}
               searchQuery={searchQuery}
               onSearchQueryChange={(val) => {
                 setSearchQuery(val)

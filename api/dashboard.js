@@ -5,6 +5,7 @@ import {
   getTabValues,
 } from '../server/sheetsClient.js'
 import {
+  parseAttendanceDashboardSheet,
   parseAttendanceTab,
   parseDailyHeadcount,
   parseMarksSheet,
@@ -137,18 +138,7 @@ async function fetchSnapshot(semester = 1) {
     if (dashboardTab) {
       try {
         const dashRows = await getTabValues(sheets, attendanceSheetId, dashboardTab)
-        const overall = {}
-        for (let r = 4; r < Math.min(dashRows.length, 15); r += 1) {
-          const label = String(dashRows[r]?.[1] ?? '').trim()
-          const val = String(dashRows[r]?.[2] ?? '').trim()
-          if (label && val) overall[label] = val
-        }
-        sem2Dashboard = {
-          tabName: dashboardTab.trim(),
-          title: String(dashRows[1]?.[1] ?? '').trim(),
-          selectedDate: String(dashRows[4]?.[8] ?? '').trim(),
-          overall,
-        }
+        sem2Dashboard = parseAttendanceDashboardSheet(dashRows)
         attendanceTabsLoaded.push(dashboardTab.trim())
       } catch (err) {
         warnings.push(`Attendance_Dashboard tab could not be loaded: ${err.message}`)
